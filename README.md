@@ -3,12 +3,8 @@
 A minimal, dependency-light replication of the GLM-5 asynchronous reinforcement
 learning infrastructure (the "Slime" framework), adapted for GRPO.
 
-nano-slime implements **GLM-5 Equation 1** exactly: Zero-KL,
-IcePop-masked, asymmetrically-clipped Group Relative Policy Optimization.
-It decouples LLM generation from environment execution using Redis, so GPUs
+nano-slime decouples LLM generation from environment execution using Redis, so GPUs
 never idle waiting for slow sandboxes.
-
-See [DESIGN.md](DESIGN.md) for the full technical specification.
 
 ## Architecture
 
@@ -23,7 +19,7 @@ Four independent processes communicate through Redis Streams:
 | **Actor** | Generates G completions per prompt, attaches log-probs + weight version | GPU |
 | **Worker** | Executes completions in Docker sandboxes, computes scalar reward | CPU |
 | **Buffer** | Filters stale/crashed trajectories, groups by prompt, dispatches | CPU |
-| **Trainer** | Computes GRPO loss (Eq. 1), updates weights, broadcasts checkpoint | GPU |
+| **Trainer** | Computes GRPO loss, updates weights, broadcasts checkpoint | GPU |
 
 ## Prerequisites
 
@@ -58,7 +54,7 @@ python -m benchmarks.run --n_steps 5 --G 4 --dry-run
 
 ### Run as Separate Processes
 
-After `pip install -e .`, the four pipeline stages are available as CLI commands:
+The four pipeline stages are available as CLI commands:
 
 ```bash
 # Terminal 1: Trainer
@@ -103,13 +99,12 @@ Key settings:
 | SGLang + sgl-router for inference | Any HF-compatible model / vLLM |
 | Ray for orchestration | Redis Streams |
 | Multi-cluster tensor parallelism | Single-node (1-8 GPUs) |
-| ~4500 stars, 120+ contributors | ~500 lines of core logic |
 
 ## Project Structure
 
 ```
 nano_slime/
-    __init__.py  Package root + version
+    __init__.py  Package root + public exports
     config.py    Flat config dataclass
     actor.py     Generation loop
     worker.py    Docker sandbox execution
@@ -129,7 +124,6 @@ tests/
 
 - [GLM-5 Technical Report](https://arxiv.org/abs/2602.15763) (arXiv 2602.15763)
 - [THUDM/slime](https://github.com/THUDM/slime) — official slime framework
-- [IcePop: Stabilizing RL in MoE Models](https://www.emergentmind.com/topics/icepop) (Ring-1T)
 - [DeepSeek GRPO](https://arxiv.org/abs/2402.03300) — Group Relative Policy Optimization
 
 ## License
