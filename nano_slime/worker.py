@@ -15,11 +15,8 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import json
 import logging
 import multiprocessing as mp
-import sys
-import traceback
 from typing import Callable, Optional
 
 import docker
@@ -44,6 +41,7 @@ def default_reward_fn(
     prompt: str,
     completion: str,
     docker_image: str,
+    docker_timeout: int = 120,
 ) -> tuple[float, FailureReason]:
     """Execute completion in a Docker sandbox and return (reward, failure_reason).
 
@@ -62,6 +60,7 @@ def default_reward_fn(
             cpu_quota=100000,
             stdout=True,
             stderr=True,
+            timeout=docker_timeout,
         )
         return 1.0, FailureReason.SUCCESS
     except docker.errors.ContainerError:
@@ -99,7 +98,7 @@ def worker_loop(
         else:
             reward, failure = default_reward_fn(
                 traj.prompt, traj.completion,
-                cfg.docker_image,
+                cfg.docker_image, cfg.docker_timeout,
             )
 
         traj.reward = reward
@@ -114,20 +113,19 @@ def worker_loop(
         )
 
 
-def _worker_entry(args: tuple) -> None:
-    worker_id, cfg = args
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
-    worker_loop(worker_id, cfg)
-
-
 def run_workers(cfg: NanoSlimeConfig, reward_fn: Optional[RewardFn] = None) -> None:
     """Spawn num_env_workers processes."""
     if cfg.num_env_workers == 1:
         worker_loop(0, cfg, reward_fn)
         return
 
+    def _entry(args: tuple) -> None:
+        worker_id, cfg_ = args
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+        worker_loop(worker_id, cfg_, reward_fn)
+
     with mp.Pool(cfg.num_env_workers) as pool:
-        pool.map(_worker_entry, [(i, cfg) for i in range(cfg.num_env_workers)])
+        pool.map(_entry, [(i, cfg) for i in range(cfg.num_env_workers)])
 
 
 def main():

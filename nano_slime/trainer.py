@@ -55,50 +55,6 @@ def pull_completed_group(r, cfg: NanoSlimeConfig, consumer: str) -> Optional[lis
     return None
 
 
-def compute_current_log_probs(
-    model,
-    tokenizer,
-    group: list[Trajectory],
-    device: torch.device,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Forward pass to get per-token log-probs under the current policy.
-
-    Returns:
-        current_log_probs: (G, T) padded tensor of log pi_theta(y_t | x, y_<t)
-        completion_lengths: (G,) number of generated tokens per completion
-    """
-    G = len(group)
-
-    all_log_probs: list[list[float]] = []
-    lengths: list[int] = []
-
-    for traj in group:
-        full_text = traj.prompt + traj.completion
-        prompt_ids = tokenizer(traj.prompt, return_tensors="pt")["input_ids"]
-        full_ids = tokenizer(full_text, return_tensors="pt")["input_ids"].to(device)
-
-        prompt_len = prompt_ids.shape[1]
-        completion_len = full_ids.shape[1] - prompt_len
-        lengths.append(completion_len)
-
-        with torch.no_grad():
-            outputs = model(full_ids)
-            logits = outputs.logits  # (1, seq_len, vocab_size)
-
-        # log-probs for completion tokens: logits at positions [prompt_len-1 .. -2]
-        # predicting tokens at positions [prompt_len .. -1]
-        log_probs = logits[0, prompt_len - 1 : -1, :].log_softmax(dim=-1)
-        completion_ids = full_ids[0, prompt_len:]
-        token_lps = log_probs[torch.arange(completion_len), completion_ids]
-        all_log_probs.append(token_lps.cpu().tolist())
-
-    max_len = max(lengths) if lengths else 0
-    padded = torch.zeros(G, max_len)
-    for i, lps in enumerate(all_log_probs):
-        padded[i, : len(lps)] = torch.tensor(lps)
-
-    return padded.to(device), torch.tensor(lengths, device=device)
-
 
 def _pad_stored_log_probs(
     group: list[Trajectory],
@@ -214,20 +170,16 @@ def run_trainer(cfg: NanoSlimeConfig) -> None:
         tokenizer.pad_token = tokenizer.eos_token
 
     model = AutoModelForCausalLM.from_pretrained(
-        cfg.model_name_or_path, torch_dtype=torch.bfloat16,
+        cfg.model_name_or_path, dtype=torch.bfloat16,
     ).to(device)
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.learning_rate)
 
     weight_version = get_latest_version(cfg)
     if weight_version >= 0:
-        ckpt_path = cfg.weight_checkpoint_path + f"/weights_v{weight_version}.pt"
-        import pathlib
-        if pathlib.Path(ckpt_path).exists():
-            ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
-            model.load_state_dict(ckpt["model"])
-            optimizer.load_state_dict(ckpt["optimizer"])
-            log.info("Resumed from checkpoint v%d", weight_version)
+        loaded = load_checkpoint(model, cfg, version=weight_version, device=str(device))
+        if loaded >= 0:
+            log.info("Resumed from checkpoint v%d", loaded)
     else:
         weight_version = 0
 

@@ -116,6 +116,7 @@ class ReplayBuffer:
                 continue
             if self._is_crashed(traj):
                 log.debug("Discarded crashed trajectory")
+                continue
 
             self._groups[traj.prompt_hash].append(traj)
 

@@ -9,10 +9,10 @@ Async mode: gen + Docker eval overlap  (via nano-slime pipeline with Redis)
 
 Prerequisites:
     - Redis running on localhost:6379
-    - Docker running (Docker Desktop)
+    - Docker running (Docker Desktop) — or use --dry-run for subprocess eval
 
 Usage:
-    python -m benchmarks.run --n_steps 5 --G 4
+    python -m benchmarks.run --n_steps 5 --G 4 --max_new_tokens 128
     python -m benchmarks.run --n_steps 5 --G 4 --dry-run   # no Docker
 """
 
@@ -23,9 +23,11 @@ import copy
 import os
 import platform
 import random
+import subprocess
 import sys
 import threading
 import time
+import unittest
 from dataclasses import dataclass, field
 
 import torch
@@ -48,12 +50,203 @@ from nano_slime.utils import (
     stream_ack,
 )
 
-from benchmarks.micro_humaneval import (
-    Problem,
-    docker_evaluate,
-    generate_prompt,
-    subprocess_evaluate,
-)
+try:
+    import docker
+except ImportError:
+    docker = None
+
+
+# ---------------------------------------------------------------------------
+# Micro-HumanEval: self-contained coding problems for benchmarking
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Problem:
+    task_id: str
+    prompt: str
+    test_code: str
+    entry_point: str
+
+
+PROBLEMS: list[Problem] = [
+    Problem(
+        task_id="fibonacci",
+        prompt=(
+            "Write a Python function called fibonacci(n) that returns the nth "
+            "Fibonacci number (0-indexed). fibonacci(0)=0, fibonacci(1)=1.\n\n"
+            "def fibonacci(n):\n"
+        ),
+        test_code=(
+            "assert fibonacci(0) == 0\n"
+            "assert fibonacci(1) == 1\n"
+            "assert fibonacci(5) == 5\n"
+            "assert fibonacci(10) == 55\n"
+        ),
+        entry_point="fibonacci",
+    ),
+    Problem(
+        task_id="factorial",
+        prompt=(
+            "Write a Python function called factorial(n) that returns n! "
+            "(n factorial). factorial(0)=1.\n\n"
+            "def factorial(n):\n"
+        ),
+        test_code=(
+            "assert factorial(0) == 1\n"
+            "assert factorial(1) == 1\n"
+            "assert factorial(5) == 120\n"
+            "assert factorial(10) == 3628800\n"
+        ),
+        entry_point="factorial",
+    ),
+    Problem(
+        task_id="is_prime",
+        prompt=(
+            "Write a Python function called is_prime(n) that returns True if n "
+            "is a prime number, False otherwise. n >= 0.\n\n"
+            "def is_prime(n):\n"
+        ),
+        test_code=(
+            "assert is_prime(2) == True\n"
+            "assert is_prime(3) == True\n"
+            "assert is_prime(4) == False\n"
+            "assert is_prime(17) == True\n"
+            "assert is_prime(1) == False\n"
+            "assert is_prime(0) == False\n"
+        ),
+        entry_point="is_prime",
+    ),
+    Problem(
+        task_id="reverse_string",
+        prompt=(
+            "Write a Python function called reverse_string(s) that returns the "
+            "reversed version of string s.\n\n"
+            "def reverse_string(s):\n"
+        ),
+        test_code=(
+            'assert reverse_string("hello") == "olleh"\n'
+            'assert reverse_string("") == ""\n'
+            'assert reverse_string("a") == "a"\n'
+            'assert reverse_string("racecar") == "racecar"\n'
+        ),
+        entry_point="reverse_string",
+    ),
+    Problem(
+        task_id="max_element",
+        prompt=(
+            "Write a Python function called max_element(lst) that returns the "
+            "maximum element in a non-empty list of integers.\n\n"
+            "def max_element(lst):\n"
+        ),
+        test_code=(
+            "assert max_element([1, 2, 3]) == 3\n"
+            "assert max_element([5]) == 5\n"
+            "assert max_element([-1, -5, -2]) == -1\n"
+            "assert max_element([0, 0, 0]) == 0\n"
+        ),
+        entry_point="max_element",
+    ),
+]
+
+
+# ---------------------------------------------------------------------------
+# Evaluation helpers
+# ---------------------------------------------------------------------------
+
+@dataclass
+class EvalResult:
+    reward: float
+    failure_reason: str
+    elapsed: float
+
+
+def _build_test_script(completion: str, problem: Problem) -> str:
+    """Build a self-contained Python test script.
+
+    Uses exec() with the model's code as a string literal so the outer script
+    is always syntactically valid — even when the model generates garbage.
+    """
+    test_lines = problem.test_code.strip().split("\n")
+    indented_tests = "\n".join(f"        {line}" for line in test_lines)
+
+    return (
+        "import sys\n"
+        "import unittest\n"
+        "import io\n"
+        "\n"
+        "_ns = {}\n"
+        "try:\n"
+        f"    exec({repr(completion)}, _ns)\n"
+        "except Exception:\n"
+        "    pass\n"
+        "\n"
+        "globals().update(_ns)\n"
+        "\n"
+        "class TestSolution(unittest.TestCase):\n"
+        "    def test_correctness(self):\n"
+        f"{indented_tests}\n"
+        "\n"
+        "if __name__ == '__main__':\n"
+        "    runner = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0)\n"
+        "    result = runner.run(unittest.TestLoader().loadTestsFromTestCase(TestSolution))\n"
+        "    sys.exit(0 if result.wasSuccessful() else 1)\n"
+    )
+
+
+def docker_evaluate(completion: str, problem: Problem, docker_image: str) -> EvalResult:
+    """Run completion + unit tests inside a Docker container."""
+    if docker is None:
+        raise RuntimeError("docker package not installed; use --dry-run or install docker")
+
+    t0 = time.perf_counter()
+    client = docker.from_env()
+    script = _build_test_script(completion, problem)
+
+    try:
+        client.containers.run(
+            docker_image,
+            command=["python", "-c", script],
+            remove=True,
+            network_disabled=True,
+            mem_limit="128m",
+            stdout=True,
+            stderr=True,
+        )
+        elapsed = time.perf_counter() - t0
+        return EvalResult(reward=1.0, failure_reason="SUCCESS", elapsed=elapsed)
+    except docker.errors.ContainerError:
+        elapsed = time.perf_counter() - t0
+        return EvalResult(reward=0.0, failure_reason="MODEL_FAILURE", elapsed=elapsed)
+    except (docker.errors.APIError, docker.errors.DockerException):
+        elapsed = time.perf_counter() - t0
+        return EvalResult(reward=0.0, failure_reason="ENV_CRASH", elapsed=elapsed)
+
+
+def subprocess_evaluate(completion: str, problem: Problem) -> EvalResult:
+    """Evaluate using a local subprocess (dry-run mode, no Docker)."""
+    t0 = time.perf_counter()
+    script = _build_test_script(completion, problem)
+
+    try:
+        result = subprocess.run(
+            ["python", "-c", script],
+            capture_output=True,
+            timeout=10,
+        )
+        elapsed = time.perf_counter() - t0
+        if result.returncode == 0:
+            return EvalResult(reward=1.0, failure_reason="SUCCESS", elapsed=elapsed)
+        return EvalResult(reward=0.0, failure_reason="MODEL_FAILURE", elapsed=elapsed)
+    except (subprocess.TimeoutExpired, Exception):
+        elapsed = time.perf_counter() - t0
+        return EvalResult(reward=0.0, failure_reason="ENV_CRASH", elapsed=elapsed)
+
+
+def generate_prompt(rng: random.Random | None = None) -> tuple[str, Problem]:
+    """Pick a random problem, return (prompt_string, problem)."""
+    rng = rng or random.Random()
+    problem = rng.choice(PROBLEMS)
+    return problem.prompt, problem
 
 
 # ---------------------------------------------------------------------------
@@ -111,20 +304,17 @@ class BenchmarkResult:
 
 
 # ---------------------------------------------------------------------------
-# Reward function using micro-humaneval Docker eval
+# Reward function using micro-humaneval evaluation
 # ---------------------------------------------------------------------------
 
 def _make_eval_fn(docker_image: str, dry_run: bool):
     """Returns a (prompt, completion) → (reward, failure) function."""
-    # Cache problems by prompt_hash for lookup
     _problem_cache: dict[str, Problem] = {}
 
     def eval_fn(prompt: str, completion: str) -> tuple[float, FailureReason]:
         ph = phash(prompt)
         problem = _problem_cache.get(ph)
         if problem is None:
-            # Find the matching problem
-            from benchmarks.micro_humaneval import PROBLEMS
             for p in PROBLEMS:
                 if phash(p.prompt) == ph:
                     problem = p
@@ -137,7 +327,7 @@ def _make_eval_fn(docker_image: str, dry_run: bool):
             result = subprocess_evaluate(completion, problem)
         else:
             result = docker_evaluate(completion, problem, docker_image)
-        
+
         fr = FailureReason.SUCCESS if result.reward > 0 else FailureReason.MODEL_FAILURE
         return result.reward, fr
 
@@ -272,13 +462,10 @@ def run_async(
     )
     buf_thread.start()
 
-    # Pipeline: generate batch N+1 while batch N is being evaluated
-    prev_trajs = None  # previous batch (being evaluated in background)
-
     for step in range(1, n_steps + 1):
         timing = StepTiming()
 
-        # --- Generate batch N+1 ---
+        # --- Generate ---
         prompt_text, problem = generate_prompt(rng)
         model.eval()
         t0 = time.perf_counter()
@@ -288,7 +475,7 @@ def run_async(
         stream_push_batch(r, cfg.pending_eval_stream, trajs)
         timing.gen_sec = time.perf_counter() - t0
 
-        # --- Wait for completed group (from previous batch eval) ---
+        # --- Wait for completed group ---
         t0 = time.perf_counter()
         group = None
         while group is None:
@@ -409,11 +596,6 @@ def main():
     dtype_map = {"bfloat16": torch.bfloat16, "float16": torch.float16, "float32": torch.float32}
     torch_dtype = dtype_map[args.dtype]
 
-    # Suppress SSL warnings
-    for var in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):
-        if var in os.environ:
-            del os.environ[var]
-
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     _print_header(args.model, args.G, args.n_steps, args.workers, args.dtype)
 
@@ -436,7 +618,7 @@ def main():
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
     model = AutoModelForCausalLM.from_pretrained(
-        args.model, torch_dtype=torch_dtype,
+        args.model, dtype=torch_dtype,
     ).to(device)
     init_state = copy.deepcopy(model.state_dict())
 

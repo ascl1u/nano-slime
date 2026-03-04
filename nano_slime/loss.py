@@ -7,7 +7,6 @@ operation with no side effects, making it easy to unit-test in isolation.
 from __future__ import annotations
 
 import torch
-import torch.nn.functional as F
 
 
 def compute_advantages(rewards: torch.Tensor, eps: float = 1e-8) -> torch.Tensor:

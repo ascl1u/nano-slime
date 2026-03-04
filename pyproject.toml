@@ -7,7 +7,11 @@ name = "nano-slime"
 version = "0.1.0"
 description = "Minimal async RL framework replicating GLM-5's slime architecture"
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.10"
+authors = [
+    { name = "Andy Liu" },
+]
 dependencies = [
     "torch>=2.0",
     "transformers>=4.40",
@@ -19,6 +23,15 @@ dependencies = [
 dev = [
     "pytest>=8.0",
 ]
+
+[project.urls]
+Repository = "https://github.com/ascl1u/nano-slime"
+
+[project.scripts]
+nano-slime-actor = "nano_slime.actor:main"
+nano-slime-worker = "nano_slime.worker:main"
+nano-slime-buffer = "nano_slime.buffer:main"
+nano-slime-trainer = "nano_slime.trainer:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["nano_slime"]

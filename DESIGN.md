@@ -466,7 +466,7 @@ the same `prompt_hash`, after staleness and crash filtering.
 nano-slime/
 ├── DESIGN.md              # This document
 ├── README.md              # Quick-start guide
-├── requirements.txt       # torch, transformers, redis, docker
+├── pyproject.toml         # Build config + dependencies
 ├── nano_slime/
 │   ├── __init__.py
 │   ├── config.py          # Flat config dataclass (Section 6)
@@ -478,7 +478,8 @@ nano-slime/
 │   └── utils.py           # Redis helpers, weight I/O, prompt hashing
 ├── sandbox/
 │   └── Dockerfile         # Base sandbox image for environment execution
-└── examples/
-    ├── gsm8k.py           # Math reasoning example (binary reward: correct/incorrect)
-    └── swe_bench.py       # Agentic coding example (unit test pass rate reward)
+├── benchmarks/
+│   └── run.py             # Sync vs async pipeline benchmark
+└── tests/
+    └── test_loss.py       # Unit tests for GRPO loss
 ```

@@ -25,6 +25,13 @@ Four independent processes communicate through Redis Streams:
 | **Buffer** | Filters stale/crashed trajectories, groups by prompt, dispatches | CPU |
 | **Trainer** | Computes GRPO loss (Eq. 1), updates weights, broadcasts checkpoint | GPU |
 
+## Prerequisites
+
+- **Python** ≥ 3.10
+- **Redis** — message broker between pipeline stages
+- **Docker** — sandbox execution for environment evaluation
+- **CUDA GPU** — for generation and training (CPU fallback supported)
+
 ## Quick Start
 
 ### Install
@@ -33,31 +40,38 @@ Four independent processes communicate through Redis Streams:
 pip install -e .
 ```
 
-### Run the Quickstart Example
-
-A single-command demo that orchestrates the full pipeline — Actor, Workers,
-Buffer, and Trainer running together via Redis. Uses a keyword-echo task
-(no Docker needed).
-
-```bash
-# Start Redis (e.g. via Docker)
-docker run -d -p 6379:6379 --name redis redis:alpine
-
-# Run the full pipeline
-python examples/quickstart.py --model HuggingFaceTB/SmolLM2-135M --n_steps 20
-```
-
 ### Run the Benchmark
 
 Compares synchronous (GPU idles during eval) vs asynchronous (full nano-slime
 pipeline via Redis, eval overlaps with generation).
 
 ```bash
+# Start Redis
+docker run -d -p 6379:6379 --name redis redis:alpine
+
 # With Docker evaluation (realistic latency)
 python -m benchmarks.run --n_steps 5 --G 4 --max_new_tokens 128
 
-# Dry-run mode (no Docker)
+# Dry-run mode (subprocess eval, no Docker)
 python -m benchmarks.run --n_steps 5 --G 4 --dry-run
+```
+
+### Run as Separate Processes
+
+After `pip install -e .`, the four pipeline stages are available as CLI commands:
+
+```bash
+# Terminal 1: Trainer
+nano-slime-trainer --model_name_or_path Qwen/Qwen2.5-0.5B
+
+# Terminal 2: Actor
+nano-slime-actor --model_name_or_path Qwen/Qwen2.5-0.5B
+
+# Terminal 3: Workers
+nano-slime-worker --num_env_workers 16
+
+# Terminal 4: Buffer
+nano-slime-buffer --G 8
 ```
 
 ### Run Tests
@@ -95,6 +109,7 @@ Key settings:
 
 ```
 nano_slime/
+    __init__.py  Package root + version
     config.py    Flat config dataclass
     actor.py     Generation loop
     worker.py    Docker sandbox execution
@@ -104,13 +119,10 @@ nano_slime/
     utils.py     Redis helpers, weight I/O, Trajectory schema
 sandbox/
     Dockerfile   Base sandbox image
-examples/
-    quickstart.py  Full pipeline demo (single command)
 benchmarks/
-    run.py             Sync vs async benchmark (uses full library)
-    micro_humaneval.py  Coding task bank + Docker evaluation
+    run.py       Sync vs async pipeline benchmark
 tests/
-    test_loss.py   Unit tests for GRPO loss
+    test_loss.py Unit tests for GRPO loss
 ```
 
 ## References
@@ -119,3 +131,7 @@ tests/
 - [THUDM/slime](https://github.com/THUDM/slime) — official slime framework
 - [IcePop: Stabilizing RL in MoE Models](https://www.emergentmind.com/topics/icepop) (Ring-1T)
 - [DeepSeek GRPO](https://arxiv.org/abs/2402.03300) — Group Relative Policy Optimization
+
+## License
+
+[MIT](LICENSE)

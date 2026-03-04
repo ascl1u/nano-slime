@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-import sys
 from typing import Iterator
 
 import torch
@@ -120,7 +119,7 @@ def run_actor(cfg: NanoSlimeConfig) -> None:
         tokenizer.pad_token = tokenizer.eos_token
 
     model = AutoModelForCausalLM.from_pretrained(
-        cfg.model_name_or_path, torch_dtype=torch.bfloat16
+        cfg.model_name_or_path, dtype=torch.bfloat16
     ).to(device)
     model.eval()
 
