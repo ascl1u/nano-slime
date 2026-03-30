@@ -1,4 +1,4 @@
-"""Actor Layer — continuous generation loop (DESIGN.md Section 2A).
+"""Actor Layer — continuous generation loop.
 
 Generates G completions per prompt, attaches per-token log-probs and weight
 version, then fires each trajectory into the pending_eval Redis stream.

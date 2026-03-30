@@ -1,4 +1,4 @@
-"""Environment Worker — Docker sandbox execution (DESIGN.md Section 2B).
+"""Environment Worker — Docker sandbox execution.
 
 Stateless, CPU-bound workers that pull trajectories from the pending_eval
 stream, execute them inside ephemeral Docker containers, compute a scalar

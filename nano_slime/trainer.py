@@ -1,4 +1,4 @@
-"""Trainer Layer — gradient computation and weight broadcast (DESIGN.md Section 2D).
+"""Trainer Layer — gradient computation and weight broadcast.
 
 Pulls Completed Groups from the replay buffer, computes group-relative
 advantages, evaluates GLM-5 Equation 1 via loss.py, steps the optimizer,

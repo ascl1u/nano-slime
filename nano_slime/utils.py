@@ -18,7 +18,7 @@ log = logging.getLogger("nano_slime")
 
 
 # ---------------------------------------------------------------------------
-# Trajectory schema (Section 7 of DESIGN.md)
+# Trajectory schema
 # ---------------------------------------------------------------------------
 
 class FailureReason(str, Enum):

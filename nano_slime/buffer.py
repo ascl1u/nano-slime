@@ -1,4 +1,4 @@
-"""Async Replay Buffer — staleness/crash filtering + group aggregation (DESIGN.md Section 2C).
+"""Async Replay Buffer — staleness/crash filtering + group aggregation.
 
 Sits between the Environment Workers and the Trainer. Ingests verified
 trajectories, filters stale / crashed ones, groups by prompt_hash, and
